@@ -1,0 +1,22 @@
+   Compiling strsim v0.10.0
+   Compiling fnv v1.0.7
+   Compiling ident_case v1.0.1
+   Compiling digest v0.9.0
+   Compiling block-buffer v0.9.0
+   Compiling regex-automata v0.1.10
+   Compiling uuid v0.8.2
+   Compiling md-5 v0.9.1
+   Compiling darling_core v0.13.4
+   Compiling sha2 v0.9.9
+   Compiling bstr v0.2.17
+   Compiling darling_macro v0.13.4
+   Compiling darling v0.13.4
+   Compiling rsip-derives v0.4.0
+   Compiling rsip v0.4.0
+   Compiling sip-gateway v0.1.0 (/mnt/samsung/RUST/rust-ucaas/crates/sip-gateway)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.43s
+     Running `target/debug/sip-gateway`
+Error: IO error: Connection refused (os error 111)
+
+Caused by:
+    Connection refused (os error 111)

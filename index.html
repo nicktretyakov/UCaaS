@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Rust UCaaS — WebRTC + Whisper Live Subtitles</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #121212; color: #eee; margin: 0; padding: 20px; }
+        .controls { display: flex; gap: 10px; margin-bottom: 20px; }
+        input, button { padding: 10px 14px; border-radius: 6px; border: 1px solid #333; font-size: 14px; }
+        input { background: #1e1e1e; color: #fff; }
+        button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
+        button:hover { background: #1d4ed8; }
+        button:disabled { background: #444; cursor: not-allowed; }
+        .videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 20px; }
+        .video-box { background: #000; border-radius: 8px; overflow: hidden; position: relative; aspect-ratio: 16/9; }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        .label { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.6); padding: 4px 8px; border-radius: 4px; font-size: 12px; }
+        .subtitles { background: #1e1e1e; border: 1px solid #333; border-radius: 8px; padding: 16px; height: 220px; overflow-y: auto; }
+        .sub-line { margin-bottom: 8px; line-height: 1.4; }
+        .sub-author { color: #60a5fa; font-weight: bold; font-size: 12px; margin-right: 6px; }
+    </style>
+</head>
+<body>
+
+    <h2>Rust UCaaS: Видеозвонок + Whisper AI</h2>
+
+    <div class="controls">
+        <input id="roomId" type="text" value="test-room" placeholder="ID комнаты">
+        <button id="joinBtn">Подключиться к звонку</button>
+    </div>
+
+    <div class="videos" id="videoGrid">
+        <div class="video-box">
+            <video id="localVideo" autoplay muted playsinline></video>
+            <div class="label">Вы (Локально)</div>
+        </div>
+    </div>
+
+    <h3>Живые субтитры (Silero VAD → Whisper):</h3>
+    <div class="subtitles" id="subtitlesBox"></div>
+
+    <script>
+        const joinBtn = document.getElementById('joinBtn');
+        const roomInput = document.getElementById('roomId');
+        const videoGrid = document.getElementById('videoGrid');
+        const subtitlesBox = document.getElementById('subtitlesBox');
+
+        const peerId = crypto.randomUUID();
+        let ws;
+        let pc;
+
+        joinBtn.onclick = async () => {
+            joinBtn.disabled = true;
+            const roomId = roomInput.value.trim() || 'default';
+
+            const localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+            document.getElementById('localVideo').srcObject = localStream;
+
+            pc = new RTCPeerConnection({
+                iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+            });
+
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            pc.ontrack = (event) => {
+                const stream = event.streams[0];
+                if (!stream || document.getElementById(stream.id)) return;
+
+                const box = document.createElement('div');
+                box.className = 'video-box';
+                box.id = stream.id;
+
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.autoplay = true;
+                video.playsInline = true;
+
+                const label = document.createElement('div');
+                label.className = 'label';
+                label.textContent = `Участник (${stream.id.slice(0, 8)})`;
+
+                box.appendChild(video);
+                box.appendChild(label);
+                videoGrid.appendChild(box);
+            };
+
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    sendSignal('IceCandidate', {
+                        room_id: roomId,
+                        peer_id: peerId,
+                        candidate: event.candidate.candidate
+                    });
+                }
+            };
+
+            ws = new WebSocket(`ws://127.0.0.1:3000/ws?peer_id=${peerId}`);
+
+            ws.onopen = async () => {
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+
+                sendSignal('Offer', {
+                    room_id: roomId,
+                    peer_id: peerId,
+                    sdp: offer.sdp
+                });
+            };
+
+            ws.onmessage = async (event) => {
+                const msg = JSON.parse(event.data);
+
+                if (msg.type === 'Answer') {
+                    await pc.setRemoteDescription({ type: 'answer', sdp: msg.payload.sdp });
+                } 
+                else if (msg.type === 'Offer') {
+                    await pc.setRemoteDescription({ type: 'offer', sdp: msg.payload.sdp });
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    sendSignal('Answer', {
+                        room_id: roomId,
+                        peer_id: peerId,
+                        sdp: answer.sdp
+                    });
+                } 
+                else if (msg.type === 'IceCandidate') {
+                    await pc.addIceCandidate({ candidate: msg.payload.candidate, sdpMid: '0', sdpMLineIndex: 0 });
+                } 
+                else if (msg.type === 'TranscribeResult') {
+                    appendSubtitle(msg.payload.session_id, msg.payload.text);
+                }
+            };
+        };
+
+        function sendSignal(type, payload) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type, payload }));
+            }
+        }
+
+        function appendSubtitle(sessionId, text) {
+            if (!text) return;
+            const line = document.createElement('div');
+            line.className = 'sub-line';
+            line.innerHTML = `<span class="sub-author">[${sessionId.slice(0, 6)}]:</span><span>${text}</span>`;
+            subtitlesBox.appendChild(line);
+            subtitlesBox.scrollTop = subtitlesBox.scrollHeight;
+        }
+    </script>
+</body>
+</html>
